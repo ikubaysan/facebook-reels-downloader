@@ -1,10 +1,12 @@
 import os
-import csv
 import sys
+import csv
+import shutil
 import subprocess
 from time import sleep
 from selenium import webdriver
 from selenium.webdriver.common.by import By
+from selenium.webdriver.chrome.options import Options
 
 
 class FacebookReelsDownloader:
@@ -16,14 +18,60 @@ class FacebookReelsDownloader:
         self.driver = None
         self.output_dir = os.path.join("output", self.channel)
         self.csv_path = os.path.join("output", f"{self.channel}.csv")
+        self.temp_profile_dir = os.path.join(os.environ["LOCALAPPDATA"], "Temp", "chrome_facebook_temp_profile")
+
+    def copy_default_profile_once(self):
+        if os.path.exists(self.temp_profile_dir):
+            print(f"Reusing existing temp Chrome profile: {self.temp_profile_dir}")
+            return
+
+        print(f"Copying default Chrome profile to: {self.temp_profile_dir}")
+        os.makedirs(self.temp_profile_dir, exist_ok=True)
+
+        default_profile = os.path.join(os.environ["LOCALAPPDATA"], "Google", "Chrome", "User Data", "Default")
+        essential_files = ["Cookies", "Login Data", "Preferences", "History", "Bookmarks"]
+
+        for item in essential_files:
+            src = os.path.join(default_profile, item)
+            dst = os.path.join(self.temp_profile_dir, item)
+            if os.path.exists(src):
+                try:
+                    shutil.copy2(src, dst)
+                except PermissionError:
+                    print(f"Permission denied copying: {src} (skipped)")
 
     def start_driver(self):
-        self.driver = webdriver.Chrome()
-        self.driver.maximize_window()
+        self.copy_default_profile_once()
+
+        options = Options()
+        options.add_argument(f"--user-data-dir={self.temp_profile_dir}")
+        options.add_argument("--disable-extensions")
+        options.add_argument("--start-maximized")
+        options.add_argument("--no-first-run")
+        options.add_argument("--no-default-browser-check")
+        options.add_argument("--disable-popup-blocking")
+        options.add_experimental_option("detach", True)  # Keeps Chrome open
+
+        self.driver = webdriver.Chrome(options=options)
+
+    def check_login(self):
+        print("Navigating to Facebook...")
+        self.driver.get("https://www.facebook.com")
+        sleep(5)
+
+        try:
+            login_form = self.driver.find_element(By.ID, "email")
+            if login_form.is_displayed():
+                print("You are not logged in.")
+                input("Please log in to Facebook in the opened browser, then press Enter to continue...")
+        except Exception:
+            print("Login form not found — assuming you are already logged in.")
 
     def visit_page(self):
+        print(f"Visiting Reels page: {self.url}")
         self.driver.get(self.url)
         sleep(5)
+
         try:
             close_button = self.driver.find_element(By.XPATH, "//div[@aria-label='Close']")
             close_button.click()
@@ -72,6 +120,7 @@ class FacebookReelsDownloader:
     def run(self):
         try:
             self.start_driver()
+            self.check_login()
             self.visit_page()
             self.scroll_page()
             self.extract_reel_urls()
